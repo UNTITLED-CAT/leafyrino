@@ -8,6 +8,7 @@
 #include "common/SignalVector.hpp"
 #include "util/QCompareTransparent.hpp"
 
+#include <pajlada/signals/signalholder.hpp>
 #include <QTimer>
 
 namespace chatterino {
@@ -76,6 +77,8 @@ private:
 
     ChatterinoSetting<std::vector<QString>> twitchSetting_ = {
         "/notifications/twitch"};
+
+    pajlada::Signals::SignalHolder signalHolder_;
 };
 
 }  // namespace chatterino

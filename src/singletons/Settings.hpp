@@ -33,6 +33,7 @@
 #include <pajlada/signals/signalholder.hpp>
 #include <QStringView>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -67,6 +68,8 @@ class Modes;
 
 void _actuallyRegisterSetting(
     std::weak_ptr<pajlada::Settings::SettingData> setting);
+void _actuallyRegisterSettingDefault(const std::string &path,
+                                     const rapidjson::Value &defaultValue);
 
 enum UsernameRightClickBehavior : int {
     Reply = 0,
@@ -304,6 +307,13 @@ public:
 
     /// Returns the current value of every registered setting, keyed by path
     QJsonObject registeredValues() const;
+
+    /// profiles: sets every registered setting whose path is accepted by
+    /// `filter` to its value in `values` (path -> value), or to its default
+    /// value if `values` doesn't contain it. Like restoreSnapshot, the
+    /// changes are signalled as external, so lists are reloaded.
+    void applyValues(const QJsonObject &values,
+                     const std::function<bool(const QString &)> &filter);
 
     void disableSave();
 

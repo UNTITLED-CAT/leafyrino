@@ -17,11 +17,13 @@ class Paths;
 class TwitchAccount;
 
 /// Profiles: every Twitch account has its own set of windows, tabs and
-/// splits.
+/// splits, and its own highlights, ignores, filters, commands, ... (see
+/// ProfileSettings.hpp).
 ///
 /// The layout of the *active* profile lives in the regular
 /// `Settings/window-layout.json`. Inactive profiles are stored in
-/// `Settings/profiles/<user-id>/window-layout.json`. The active profile and an
+/// `Settings/profiles/<user-id>/` (window-layout.json, settings.json,
+/// commands.json, user-colors.json). The active profile and an
 /// unfinished switch are recorded in `Settings/profiles/state.json`.
 ///
 /// Switching from account A to account B (see switchProfile):
@@ -85,7 +87,8 @@ private:
     bool readState();
     void writeState();
 
-    void backupBeforeFirstMigration();
+    /// Copies the settings files into `profiles/<prefix><date>/`
+    void backupBeforeFirstMigration(const QString &prefix);
 
     const QString settingsDirectory_;
     const QString profilesDirectory_;

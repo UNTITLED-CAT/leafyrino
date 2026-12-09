@@ -40,6 +40,22 @@ NotificationController::NotificationController()
                 this->channelMap[Platform::Twitch].raw());
         });
 
+    // profiles: the list is replaced when the active profile changes
+    this->twitchSetting_.connect(
+        [this](const auto &value, const auto &args) {
+            if (args.source != pajlada::Settings::SignalArgs::Source::External)
+            {
+                return;
+            }
+            auto &channels = this->channelMap[Platform::Twitch];
+            channels.clear();
+            for (const QString &channelName : value)
+            {
+                channels.append(channelName);
+            }
+        },
+        this->signalHolder_, false);
+
     QObject::connect(&this->liveStatusTimer_, &QTimer::timeout, [this] {
         this->fetchFakeChannels();
     });

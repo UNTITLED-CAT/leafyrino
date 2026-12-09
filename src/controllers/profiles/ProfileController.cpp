@@ -10,10 +10,12 @@
 #include "common/WindowDescriptors.hpp"
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/profiles/ProfileLayout.hpp"
+#include "controllers/profiles/ProfileSettings.hpp"
 #include "debug/AssertInGuiThread.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "singletons/Paths.hpp"
+#include "singletons/Settings.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/CombinePath.hpp"
 
@@ -28,6 +30,7 @@
 #include <QScopeGuard>
 
 #include <algorithm>
+#include <array>
 
 namespace {
 
@@ -159,13 +162,27 @@ void ProfileController::initialize(const Args &args)
         // First start with profiles: the current layout becomes the layout
         // of the current account.
         qCInfo(chatterinoProfiles) << "First start with profiles";
-        this->backupBeforeFirstMigration();
+        this->backupBeforeFirstMigration(QStringLiteral("_premigration-"));
         this->active_.clear();
         if (isSafeID(currentID))
         {
             this->adoptCurrentLayout(currentID, currentLogin);
         }
         this->writeState();
+    }
+
+    // First start with per-profile settings: the current settings belong to
+    // the active profile.
+    if (isSafeID(this->active_) &&
+        !profiles::hasProfileData(this->profileDirectory(this->active_)))
+    {
+        qCInfo(chatterinoProfiles)
+            << "First start with per-profile settings, they become the "
+               "settings of"
+            << this->active_;
+        this->backupBeforeFirstMigration(QStringLiteral("_presettings-"));
+        profiles::writeProfileData(this->profileDirectory(this->active_),
+                                   profiles::captureProfileData());
     }
 
     this->enabled_ = true;
@@ -246,6 +263,8 @@ void ProfileController::saveActiveProfile()
         return;
     }
     this->writeCurrentLayout(this->active_);
+    profiles::writeProfileData(this->profileDirectory(this->active_),
+                               profiles::captureProfileData());
 }
 
 void ProfileController::onAccountWillChange(
@@ -326,10 +345,12 @@ void ProfileController::switchProfile(const QString &fromID,
     };
     this->writeState();
 
-    // 2. save the layout of the old profile
+    // 2. save the layout and settings of the old profile
     if (isSafeID(fromID))
     {
         this->writeCurrentLayout(fromID);
+        profiles::writeProfileData(this->profileDirectory(fromID),
+                                   profiles::captureProfileData());
     }
 
     // 3. load the layout of the new profile (none: an empty main window)
@@ -364,14 +385,20 @@ void ProfileController::switchProfile(const QString &fromID,
     qCDebug(chatterinoProfiles) << "Channels kept:" << keep;
     getApp()->getTwitch()->prepareProfileSwitch(keep);
 
-    // 5. replace all windows and tabs
+    // 5. apply the settings of the new profile (defaults if it has none yet),
+    //    so the new tabs already use its filters, highlights, ...
+    profiles::applyProfileData(
+        profiles::readProfileData(this->profileDirectory(toID)));
+
+    // 6. replace all windows and tabs
     windows->replaceLayoutForProfileSwitch(target);
 
-    // 6. window-layout.json now belongs to the new profile
+    // 7. window-layout.json now belongs to the new profile
     this->active_ = toID;
     windows->save();
+    getSettings()->requestSave();
 
-    // 7. done
+    // 8. done
     this->pending_.reset();
     this->writeProfileMeta(toID, toLogin);
     this->writeState();
@@ -384,6 +411,8 @@ void ProfileController::adoptCurrentLayout(const QString &userID,
         << "The current layout becomes the layout of" << userID << login;
     this->active_ = userID;
     this->writeCurrentLayout(userID);
+    profiles::writeProfileData(this->profileDirectory(userID),
+                               profiles::captureProfileData());
     this->writeProfileMeta(userID, login);
 }
 
@@ -491,30 +520,41 @@ void ProfileController::writeState()
     writeJsonFile(this->statePath_, QJsonDocument(state));
 }
 
-void ProfileController::backupBeforeFirstMigration()
+void ProfileController::backupBeforeFirstMigration(const QString &prefix)
 {
-    const auto source = combinePath(this->settingsDirectory_, LAYOUT_FILENAME);
-    if (!QFile::exists(source))
-    {
-        return;
-    }
-
     const auto directory = combinePath(
         this->profilesDirectory_,
-        QStringLiteral("_premigration-") +
-            QDateTime::currentDateTime().toString(
-                QStringLiteral("yyyyMMdd-HHmmss")));
-    QDir().mkpath(directory);
+        prefix + QDateTime::currentDateTime().toString(
+                     QStringLiteral("yyyyMMdd-HHmmss")));
 
-    if (QFile::copy(source, combinePath(directory, LAYOUT_FILENAME)))
+    // settings.json may contain account tokens - the backup stays in the
+    // settings directory, next to the original.
+    const std::array files{
+        LAYOUT_FILENAME,
+        QStringLiteral("settings.json"),
+        QStringLiteral("commands.json"),
+        QStringLiteral("user-data.json"),
+    };
+
+    for (const auto &name : files)
     {
-        qCInfo(chatterinoProfiles) << "Backed up the window layout to"
-                                   << directory;
-    }
-    else
-    {
-        qCWarning(chatterinoProfiles)
-            << "Failed to back up the window layout to" << directory;
+        const auto source = combinePath(this->settingsDirectory_, name);
+        if (!QFile::exists(source))
+        {
+            continue;
+        }
+
+        QDir().mkpath(directory);
+        if (QFile::copy(source, combinePath(directory, name)))
+        {
+            qCInfo(chatterinoProfiles)
+                << "Backed up" << name << "to" << directory;
+        }
+        else
+        {
+            qCWarning(chatterinoProfiles)
+                << "Failed to back up" << name << "to" << directory;
+        }
     }
 }
 

@@ -18,6 +18,11 @@ namespace chatterino {
 
 void _registerSetting(std::weak_ptr<pajlada::Settings::SettingData> setting);
 
+/// profiles: remembers the default value of the setting at `path`, so it can
+/// be reset without knowing its type (see Settings::applyValues)
+void _registerSettingDefault(const std::string &path,
+                             const rapidjson::Value &defaultValue);
+
 template <typename Type>
 class ChatterinoSetting : public pajlada::Settings::Setting<Type>
 {
@@ -27,6 +32,7 @@ public:
               path, pajlada::Settings::SettingOption::CompareBeforeSet)
     {
         _registerSetting(this->getData());
+        this->registerDefault();
     }
 
     ChatterinoSetting(const std::string &path, const Type &defaultValue)
@@ -35,6 +41,7 @@ public:
               pajlada::Settings::SettingOption::CompareBeforeSet)
     {
         _registerSetting(this->getData());
+        this->registerDefault();
     }
 
     template <typename T2>
@@ -56,6 +63,15 @@ public:
     using pajlada::Settings::Setting<Type>::operator!=;
 
     using pajlada::Settings::Setting<Type>::operator Type;
+
+private:
+    void registerDefault()
+    {
+        rapidjson::Document document;
+        auto value = pajlada::Serialize<Type>::get(this->getDefaultValue(),
+                                                   document.GetAllocator());
+        _registerSettingDefault(this->getPath(), value);
+    }
 };
 
 using BoolSetting = ChatterinoSetting<bool>;

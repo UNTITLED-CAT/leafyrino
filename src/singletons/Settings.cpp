@@ -18,6 +18,7 @@
 #include "controllers/ignores/IgnorePhrase.hpp"
 #include "controllers/moderationactions/ModerationAction.hpp"
 #include "controllers/nicknames/Nickname.hpp"
+#include "debug/AssertInGuiThread.hpp"
 #include "debug/Benchmark.hpp"
 #include "pajlada/settings/settingmanager.hpp"
 #include "pajlada/settings/signalargs.hpp"
@@ -27,12 +28,16 @@
 #include "util/WindowsHelper.hpp"
 
 #include <pajlada/signals/scoped-connection.hpp>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
 #include <rapidjson/pointer.h>
 
 #include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace {
 
@@ -384,6 +389,19 @@ void _actuallyRegisterSetting(
     std::weak_ptr<pajlada::Settings::SettingData> setting)
 {
     _settings.push_back(std::move(setting));
+}
+
+/// profiles: default values of registered settings (path -> JSON)
+std::unordered_map<std::string, std::string> &_settingDefaults()
+{
+    static std::unordered_map<std::string, std::string> defaults;
+    return defaults;
+}
+
+void _actuallyRegisterSettingDefault(const std::string &path,
+                                     const rapidjson::Value &defaultValue)
+{
+    _settingDefaults()[path] = rj::stringify(defaultValue).toStdString();
 }
 
 bool Settings::isEmoteModifierEnabled(const QString &name) const
@@ -1741,6 +1759,74 @@ QJsonObject Settings::registeredValues() const
     }
 
     return QJsonDocument::fromJson(rj::stringify(document).toUtf8()).object();
+}
+
+void Settings::applyValues(const QJsonObject &values,
+                           const std::function<bool(const QString &)> &filter)
+{
+    assertInGuiThread();
+    BenchmarkGuard benchmark("Settings::applyValues");
+
+    std::unordered_set<std::string> seen;
+
+    for (const auto &weakSetting : _settings)
+    {
+        auto setting = weakSetting.lock();
+        if (!setting)
+        {
+            continue;
+        }
+
+        const auto &path = setting->getPath();
+        if (!seen.insert(path).second)
+        {
+            continue;
+        }
+
+        const auto qPath = QString::fromStdString(path);
+        if (!filter(qPath))
+        {
+            continue;
+        }
+
+        rapidjson::Document document;
+        const rapidjson::Value *toSet = &document;
+        const auto value = values.constFind(qPath);
+        if (value != values.constEnd())
+        {
+            // wrap the value, so scalars can be parsed as well
+            const auto json = QJsonDocument(QJsonArray{value.value()})
+                                  .toJson(QJsonDocument::Compact);
+            document.Parse(json.constData(), static_cast<size_t>(json.size()));
+            if (document.HasParseError() || !document.IsArray() ||
+                document.Size() != 1)
+            {
+                qCWarning(chatterinoSettings)
+                    << "Failed to apply the value of" << qPath;
+                continue;
+            }
+            toSet = &document[0u];
+        }
+        else
+        {
+            const auto it = _settingDefaults().find(path);
+            if (it == _settingDefaults().end())
+            {
+                // unknown default (e.g. EnumStringSetting) - keep the value
+                continue;
+            }
+            document.Parse(it->second.c_str(), it->second.size());
+            if (document.HasParseError())
+            {
+                continue;
+            }
+        }
+
+        pajlada::Settings::SignalArgs args;
+        args.source = pajlada::Settings::SignalArgs::Source::External;
+        args.compareBeforeSet = true;
+        setting->marshalJSON(*toSet, std::move(args));
+    }
 }
 
 void Settings::disableSave()

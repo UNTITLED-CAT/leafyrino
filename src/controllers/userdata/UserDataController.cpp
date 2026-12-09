@@ -135,4 +135,40 @@ pajlada::Signals::NoArgSignal &UserDataController::userDataUpdated()
     return this->userDataUpdated_;
 }
 
+std::unordered_map<QString, QColor> UserDataController::userColors() const
+{
+    std::shared_lock lock(this->usersMutex);
+
+    std::unordered_map<QString, QColor> colors;
+    for (const auto &[userID, user] : this->users)
+    {
+        if (user.color)
+        {
+            colors.emplace(userID, *user.color);
+        }
+    }
+    return colors;
+}
+
+void UserDataController::replaceUserColors(
+    const std::unordered_map<QString, QColor> &colors)
+{
+    std::unique_lock lock(this->usersMutex);
+
+    auto users = this->users;
+    for (auto &[userID, user] : users)
+    {
+        user.color = std::nullopt;
+    }
+    for (const auto &[userID, color] : colors)
+    {
+        if (!userID.isEmpty() && color.isValid())
+        {
+            users[userID].color = color;
+        }
+    }
+
+    this->update(std::move(users), std::move(lock));
+}
+
 }  // namespace chatterino

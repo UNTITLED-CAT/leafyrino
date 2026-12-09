@@ -13,4 +13,10 @@ void _registerSetting(std::weak_ptr<pajlada::Settings::SettingData> setting)
     _actuallyRegisterSetting(std::move(setting));
 }
 
+void _registerSettingDefault(const std::string &path,
+                             const rapidjson::Value &defaultValue)
+{
+    _actuallyRegisterSettingDefault(path, defaultValue);
+}
+
 }  // namespace chatterino

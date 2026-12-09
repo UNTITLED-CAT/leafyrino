@@ -384,6 +384,8 @@ set(SOURCE_FILES
         controllers/profiles/ProfileController.hpp
         controllers/profiles/ProfileLayout.cpp
         controllers/profiles/ProfileLayout.hpp
+        controllers/profiles/ProfileSettings.cpp
+        controllers/profiles/ProfileSettings.hpp
 
         controllers/sound/ISoundController.hpp
         controllers/sound/MiniaudioBackend.cpp

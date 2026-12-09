@@ -51,6 +51,13 @@ public:
 
     pajlada::Signals::NoArgSignal &userDataUpdated() override;
 
+    /// profiles: the custom user colors (user ID -> color). Notes aren't
+    /// included, they're shared between all profiles.
+    std::unordered_map<QString, QColor> userColors() const;
+
+    /// profiles: replaces all custom user colors, keeping the notes
+    void replaceUserColors(const std::unordered_map<QString, QColor> &colors);
+
 private:
     void update(std::unordered_map<QString, UserData> &&newUsers,
                 std::unique_lock<std::shared_mutex> usersLock);
