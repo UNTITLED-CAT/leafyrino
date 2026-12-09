@@ -9,6 +9,7 @@
 #include "controllers/accounts/AccountController.hpp"
 #include "singletons/Theme.hpp"
 #include "widgets/AccountSwitchWidget.hpp"
+#include "widgets/dialogs/ProfilesDialog.hpp"
 #include "widgets/dialogs/SettingsDialog.hpp"
 #include "widgets/helper/KickAccountSwitchWidget.hpp"
 #include "widgets/helper/MicroNotebook.hpp"
@@ -67,7 +68,15 @@ AccountSwitchPopup::AccountSwitchPopup(QWidget *parent)
     manageAccountsButton->setText("Manage Accounts");
     manageAccountsButton->setFocusPolicy(Qt::NoFocus);
     hbox->addWidget(manageAccountsButton);
+    auto *manageProfilesButton = new QPushButton(this);
+    manageProfilesButton->setText("Profiles");
+    manageProfilesButton->setFocusPolicy(Qt::NoFocus);
+    hbox->addWidget(manageProfilesButton);
     vbox->addLayout(hbox);
+
+    connect(manageProfilesButton, &QPushButton::clicked, [this]() {
+        ProfilesDialog::showDialog(this->parentWidget());
+    });
 
     connect(manageAccountsButton, &QPushButton::clicked, [this]() {
         SettingsDialog::showDialog(this->parentWidget(),

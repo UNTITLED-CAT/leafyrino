@@ -1005,6 +1005,8 @@ set(SOURCE_FILES
         widgets/dialogs/RewardQueueDialog.hpp
         widgets/dialogs/ReplyThreadPopup.cpp
         widgets/dialogs/ReplyThreadPopup.hpp
+        widgets/dialogs/ProfilesDialog.cpp
+        widgets/dialogs/ProfilesDialog.hpp
         widgets/dialogs/RestoreBackupsDialog.cpp
         widgets/dialogs/RestoreBackupsDialog.hpp
         widgets/dialogs/SelectChannelDialog.cpp

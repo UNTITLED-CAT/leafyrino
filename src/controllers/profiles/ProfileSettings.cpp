@@ -37,17 +37,21 @@ const QString COMMANDS_FILENAME = QStringLiteral("commands.json");
 const QString USER_COLORS_FILENAME = QStringLiteral("user-colors.json");
 
 /// Settings (and everything below them) that belong to a profile
-const std::array<QStringView, 9> PROFILE_SETTING_PREFIXES{
-    u"/highlighting",
-    u"/ignore",
-    u"/filtering",
-    u"/nicknames",
-    u"/moderation",
-    u"/external",
-    u"/pings/muted",
-    u"/logging/channels",
-    u"/notifications/twitch",
+struct ProfilePrefix {
+    QStringView prefix;
+    profiles::Category category;
 };
+const std::array<ProfilePrefix, 9> PROFILE_SETTING_PREFIXES{{
+    {u"/highlighting", profiles::Category::Highlights},
+    {u"/ignore", profiles::Category::Ignores},
+    {u"/filtering", profiles::Category::Filters},
+    {u"/nicknames", profiles::Category::Nicknames},
+    {u"/moderation", profiles::Category::Moderation},
+    {u"/external", profiles::Category::ExternalTools},
+    {u"/pings/muted", profiles::Category::MutedChannels},
+    {u"/logging/channels", profiles::Category::LoggedChannels},
+    {u"/notifications/twitch", profiles::Category::LiveNotifications},
+}};
 
 /// Returns true if `path` is `prefix` or inside of it
 bool isUnder(QStringView path, QStringView prefix)
@@ -212,10 +216,83 @@ namespace chatterino::profiles {
 
 bool isProfileSettingPath(QStringView path)
 {
-    return std::ranges::any_of(PROFILE_SETTING_PREFIXES,
-                               [&](QStringView prefix) {
-                                   return isUnder(path, prefix);
-                               });
+    return categoryForSettingPath(path).has_value();
+}
+
+std::optional<Category> categoryForSettingPath(QStringView path)
+{
+    for (const auto &entry : PROFILE_SETTING_PREFIXES)
+    {
+        if (isUnder(path, entry.prefix))
+        {
+            return entry.category;
+        }
+    }
+    return std::nullopt;
+}
+
+const std::vector<CategoryInfo> &categories()
+{
+    static const std::vector<CategoryInfo> values{
+        {Category::Tabs, QStringLiteral("tabs"),
+         QStringLiteral("Windows and tabs")},
+        {Category::Highlights, QStringLiteral("highlights"),
+         QStringLiteral("Highlights")},
+        {Category::Ignores, QStringLiteral("ignores"),
+         QStringLiteral("Ignores")},
+        {Category::Filters, QStringLiteral("filters"),
+         QStringLiteral("Filters")},
+        {Category::Nicknames, QStringLiteral("nicknames"),
+         QStringLiteral("Nicknames")},
+        {Category::Moderation, QStringLiteral("moderation"),
+         QStringLiteral("Moderation buttons")},
+        {Category::ExternalTools, QStringLiteral("external"),
+         QStringLiteral("External tools")},
+        {Category::MutedChannels, QStringLiteral("muted"),
+         QStringLiteral("Muted channels")},
+        {Category::LoggedChannels, QStringLiteral("logged"),
+         QStringLiteral("Logged channels")},
+        {Category::LiveNotifications, QStringLiteral("notifications"),
+         QStringLiteral("Live notifications")},
+        {Category::Commands, QStringLiteral("commands"),
+         QStringLiteral("Commands")},
+        {Category::UserColors, QStringLiteral("userColors"),
+         QStringLiteral("User colors")},
+    };
+    return values;
+}
+
+ProfileData mergeProfileData(const ProfileData &target,
+                             const ProfileData &source,
+                             const QSet<Category> &selected)
+{
+    ProfileData result;
+
+    // keep the target's settings of categories that aren't copied
+    for (auto it = target.settings.begin(); it != target.settings.end(); ++it)
+    {
+        auto category = categoryForSettingPath(it.key());
+        if (category && !selected.contains(*category))
+        {
+            result.settings.insert(it.key(), it.value());
+        }
+    }
+    for (auto it = source.settings.begin(); it != source.settings.end(); ++it)
+    {
+        auto category = categoryForSettingPath(it.key());
+        if (category && selected.contains(*category))
+        {
+            result.settings.insert(it.key(), it.value());
+        }
+    }
+
+    result.commands = selected.contains(Category::Commands) ? source.commands
+                                                            : target.commands;
+    result.userColors = selected.contains(Category::UserColors)
+                            ? source.userColors
+                            : target.userColors;
+
+    return result;
 }
 
 ProfileData captureProfileData()
@@ -241,13 +318,30 @@ ProfileData captureProfileData()
 
 void applyProfileData(const ProfileData &data)
 {
+    QSet<Category> all;
+    for (const auto &info : categories())
+    {
+        all.insert(info.category);
+    }
+    applyProfileData(data, all);
+}
+
+void applyProfileData(const ProfileData &data, const QSet<Category> &selected)
+{
     assertInGuiThread();
 
-    getSettings()->applyValues(data.settings, [](const QString &path) {
-        return isProfileSettingPath(path);
+    getSettings()->applyValues(data.settings, [&](const QString &path) {
+        auto category = categoryForSettingPath(path);
+        return category && selected.contains(*category);
     });
-    applyCommands(data.commands);
-    applyUserColors(data.userColors);
+    if (selected.contains(Category::Commands))
+    {
+        applyCommands(data.commands);
+    }
+    if (selected.contains(Category::UserColors))
+    {
+        applyUserColors(data.userColors);
+    }
 
     qCInfo(chatterinoProfiles)
         << "Applied profile data:" << data.settings.size() << "settings,"

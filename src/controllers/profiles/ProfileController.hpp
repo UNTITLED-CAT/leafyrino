@@ -4,11 +4,19 @@
 
 #pragma once
 
+#include "controllers/profiles/ProfileSettings.hpp"
+#include "util/Expected.hpp"
+
+#include <pajlada/signals/signal.hpp>
 #include <pajlada/signals/signalholder.hpp>
+#include <QByteArray>
+#include <QJsonObject>
+#include <QSet>
 #include <QString>
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace chatterino {
 
@@ -61,6 +69,56 @@ public:
 
     /// Writes the current windows into the folder of the active profile.
     void saveActiveProfile();
+
+    struct ProfileInfo {
+        QString userID;
+        QString login;
+        /// This is the active profile
+        bool active = false;
+        /// The account is still logged in
+        bool hasAccount = false;
+        /// Something was saved for this profile already
+        bool hasData = false;
+    };
+
+    /// All profiles: every logged in Twitch account and every profile folder
+    /// (sorted by login).
+    std::vector<ProfileInfo> profiles() const;
+
+    /// Everything stored for a profile
+    struct Snapshot {
+        /// window-layout.json (empty if the profile has none)
+        QJsonObject layout;
+        profiles::ProfileData data;
+    };
+
+    /// Reads a profile. The active profile is read from the running
+    /// application.
+    ExpectedStr<Snapshot> readProfile(const QString &userID) const;
+
+    /// Replaces the selected categories of a profile with the ones in
+    /// @a source. The active profile is changed right away.
+    ExpectedStr<void> writeProfile(const QString &userID,
+                                   const Snapshot &source,
+                                   const QSet<profiles::Category> &selected);
+
+    /// Exports the selected categories of a profile. Secrets, local paths and
+    /// settings that can start programs are left out.
+    ExpectedStr<QByteArray> exportProfile(
+        const QString &userID, const QSet<profiles::Category> &selected) const;
+
+    /// Reads a file written by exportProfile
+    static ExpectedStr<Snapshot> parseExport(const QByteArray &contents);
+
+    /// Removes the saved data of a profile whose account isn't logged in
+    /// anymore.
+    ExpectedStr<void> deleteProfile(const QString &userID);
+
+    /// Invoked after the active profile changed (old ID, new ID)
+    pajlada::Signals::Signal<QString, QString> profileChanged;
+    /// Invoked after the data of a profile was changed through writeProfile
+    /// or deleteProfile
+    pajlada::Signals::Signal<QString> profileUpdated;
 
 private:
     struct PendingSwitch {

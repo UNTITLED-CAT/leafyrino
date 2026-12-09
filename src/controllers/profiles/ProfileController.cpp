@@ -18,11 +18,13 @@
 #include "singletons/Settings.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/CombinePath.hpp"
+#include "util/SettingsTransfer.hpp"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QDirIterator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,6 +44,9 @@ constexpr int PROFILE_VERSION = 1;
 const QString STATE_FILENAME = QStringLiteral("state.json");
 const QString PROFILE_FILENAME = QStringLiteral("profile.json");
 const QString LAYOUT_FILENAME = QStringLiteral("window-layout.json");
+
+const QString EXPORT_FORMAT = QStringLiteral("leafyrino-profile");
+constexpr int EXPORT_VERSION = 1;
 
 /// Twitch user IDs are numeric. Anything else must never become part of a
 /// path.
@@ -402,6 +407,325 @@ void ProfileController::switchProfile(const QString &fromID,
     this->pending_.reset();
     this->writeProfileMeta(toID, toLogin);
     this->writeState();
+
+    this->profileChanged.invoke(fromID, toID);
+}
+
+std::vector<ProfileController::ProfileInfo> ProfileController::profiles() const
+{
+    std::vector<ProfileInfo> result;
+
+    auto findOrAdd = [&](const QString &userID) -> ProfileInfo & {
+        for (auto &info : result)
+        {
+            if (info.userID == userID)
+            {
+                return info;
+            }
+        }
+        result.push_back(ProfileInfo{.userID = userID});
+        return result.back();
+    };
+
+    for (const auto &account :
+         getApp()->getAccounts()->twitch.accounts.raw())
+    {
+        const auto userID = accountID(account);
+        if (!isSafeID(userID))
+        {
+            continue;
+        }
+        auto &info = findOrAdd(userID);
+        info.login = accountLogin(account);
+        info.hasAccount = true;
+    }
+
+    QDirIterator it(this->profilesDirectory_, QDir::Dirs | QDir::NoDotAndDotDot);
+    while (it.hasNext())
+    {
+        it.next();
+        const auto userID = it.fileName();
+        if (!isSafeID(userID) || userID.startsWith(u'_'))
+        {
+            continue;
+        }
+        auto &info = findOrAdd(userID);
+        info.hasData = true;
+        if (info.login.isEmpty())
+        {
+            auto meta = readJsonObject(
+                combinePath(it.filePath(), PROFILE_FILENAME));
+            if (meta)
+            {
+                info.login = meta->value("login").toString();
+            }
+        }
+    }
+
+    for (auto &info : result)
+    {
+        info.active = info.userID == this->active_;
+        if (info.login.isEmpty())
+        {
+            info.login = info.userID;
+        }
+    }
+
+    std::ranges::sort(result, [](const auto &a, const auto &b) {
+        return a.login.compare(b.login, Qt::CaseInsensitive) < 0;
+    });
+
+    return result;
+}
+
+ExpectedStr<ProfileController::Snapshot> ProfileController::readProfile(
+    const QString &userID) const
+{
+    if (!this->enabled_)
+    {
+        return makeUnexpected(QStringLiteral("Profiles are disabled."));
+    }
+    if (!isSafeID(userID))
+    {
+        return makeUnexpected(QStringLiteral("Invalid profile."));
+    }
+
+    Snapshot snapshot;
+    if (userID == this->active_)
+    {
+        snapshot.layout = getApp()->getWindows()->serializeLayout().object();
+        snapshot.data = profiles::captureProfileData();
+        return snapshot;
+    }
+
+    snapshot.layout =
+        readJsonObject(this->layoutPath(userID)).value_or(QJsonObject{});
+    snapshot.data = profiles::readProfileData(this->profileDirectory(userID));
+    return snapshot;
+}
+
+ExpectedStr<void> ProfileController::writeProfile(
+    const QString &userID, const Snapshot &source,
+    const QSet<profiles::Category> &selected)
+{
+    assertInGuiThread();
+
+    if (!this->enabled_)
+    {
+        return makeUnexpected(QStringLiteral("Profiles are disabled."));
+    }
+    if (!isSafeID(userID))
+    {
+        return makeUnexpected(QStringLiteral("Invalid profile."));
+    }
+    if (selected.isEmpty())
+    {
+        return makeUnexpected(QStringLiteral("Choose something to copy."));
+    }
+
+    const bool withTabs = selected.contains(profiles::Category::Tabs);
+    if (withTabs && source.layout.value("windows").toArray().isEmpty())
+    {
+        return makeUnexpected(
+            QStringLiteral("The source doesn't have any windows or tabs."));
+    }
+
+    auto current = this->readProfile(userID);
+    if (!current)
+    {
+        return makeUnexpected(current.error());
+    }
+    auto merged =
+        profiles::mergeProfileData(current->data, source.data, selected);
+
+    QString login;
+    for (const auto &info : this->profiles())
+    {
+        if (info.userID == userID)
+        {
+            login = info.login;
+        }
+    }
+
+    if (userID == this->active_)
+    {
+        if (withTabs)
+        {
+            // WindowLayout can only be read from a file
+            const auto tempPath = combinePath(
+                this->profilesDirectory_, QStringLiteral(".import-layout.json"));
+            if (!writeJsonFile(tempPath, QJsonDocument(source.layout)))
+            {
+                return makeUnexpected(
+                    QStringLiteral("Failed to write the window layout."));
+            }
+            auto layout = WindowLayout::loadFromFile(tempPath);
+            QFile::remove(tempPath);
+            if (!layout)
+            {
+                return makeUnexpected(
+                    QStringLiteral("The window layout is invalid: ") +
+                    layout.error());
+            }
+
+            auto *windows = getApp()->getWindows();
+            windows->replaceLayoutForProfileSwitch(*layout);
+            windows->save();
+        }
+
+        auto live = selected;
+        live.remove(profiles::Category::Tabs);
+        profiles::applyProfileData(merged, live);
+
+        this->saveActiveProfile();
+        getSettings()->requestSave();
+    }
+    else
+    {
+        const auto directory = this->profileDirectory(userID);
+        if (!profiles::writeProfileData(directory, merged))
+        {
+            return makeUnexpected(
+                QStringLiteral("Failed to write the profile files."));
+        }
+        if (withTabs &&
+            !writeJsonFile(this->layoutPath(userID),
+                           QJsonDocument(source.layout)))
+        {
+            return makeUnexpected(
+                QStringLiteral("Failed to write the window layout."));
+        }
+    }
+
+    this->writeProfileMeta(userID, login);
+    this->profileUpdated.invoke(userID);
+    return {};
+}
+
+ExpectedStr<QByteArray> ProfileController::exportProfile(
+    const QString &userID, const QSet<profiles::Category> &selected) const
+{
+    if (selected.isEmpty())
+    {
+        return makeUnexpected(QStringLiteral("Choose something to export."));
+    }
+
+    auto snapshot = this->readProfile(userID);
+    if (!snapshot)
+    {
+        return makeUnexpected(snapshot.error());
+    }
+
+    QJsonObject root{
+        {"format", EXPORT_FORMAT},
+        {"version", EXPORT_VERSION},
+        {"exportedAt", nowString()},
+    };
+
+    QJsonArray keys;
+    for (const auto &info : profiles::categories())
+    {
+        if (selected.contains(info.category))
+        {
+            keys.append(info.key);
+        }
+    }
+    root["categories"] = keys;
+
+    if (selected.contains(profiles::Category::Tabs))
+    {
+        root["layout"] = snapshot->layout;
+    }
+
+    QJsonObject settings;
+    const auto &values = snapshot->data.settings;
+    for (auto it = values.begin(); it != values.end(); ++it)
+    {
+        auto category = profiles::categoryForSettingPath(it.key());
+        if (category && selected.contains(*category) &&
+            settingstransfer::isTransferableSettingPath(it.key()))
+        {
+            settings.insert(it.key(), it.value());
+        }
+    }
+    root["settings"] = settings;
+
+    if (selected.contains(profiles::Category::Commands))
+    {
+        root["commands"] = snapshot->data.commands;
+    }
+    if (selected.contains(profiles::Category::UserColors))
+    {
+        root["userColors"] = snapshot->data.userColors;
+    }
+
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+ExpectedStr<ProfileController::Snapshot> ProfileController::parseExport(
+    const QByteArray &contents)
+{
+    QJsonParseError err;
+    auto document = QJsonDocument::fromJson(contents, &err);
+    if (err.error != QJsonParseError::NoError || !document.isObject())
+    {
+        return makeUnexpected(QStringLiteral("This isn't a profile file."));
+    }
+
+    const auto root = document.object();
+    if (root.value("format").toString() != EXPORT_FORMAT)
+    {
+        return makeUnexpected(QStringLiteral("This isn't a profile file."));
+    }
+    if (root.value("version").toInt() > EXPORT_VERSION)
+    {
+        return makeUnexpected(QStringLiteral(
+            "This profile file was made by a newer version of Leafyrino."));
+    }
+
+    Snapshot snapshot;
+    snapshot.layout = root.value("layout").toObject();
+
+    const auto settings = root.value("settings").toObject();
+    for (auto it = settings.begin(); it != settings.end(); ++it)
+    {
+        if (profiles::isProfileSettingPath(it.key()) &&
+            settingstransfer::isTransferableSettingPath(it.key()))
+        {
+            snapshot.data.settings.insert(it.key(), it.value());
+        }
+    }
+    snapshot.data.commands = root.value("commands").toArray();
+    snapshot.data.userColors = root.value("userColors").toObject();
+
+    return snapshot;
+}
+
+ExpectedStr<void> ProfileController::deleteProfile(const QString &userID)
+{
+    if (!isSafeID(userID) || userID.startsWith(u'_'))
+    {
+        return makeUnexpected(QStringLiteral("Invalid profile."));
+    }
+    for (const auto &info : this->profiles())
+    {
+        if (info.userID != userID)
+        {
+            continue;
+        }
+        if (info.active || info.hasAccount)
+        {
+            return makeUnexpected(QStringLiteral(
+                "Only profiles of removed accounts can be deleted."));
+        }
+    }
+
+    if (!QDir(this->profileDirectory(userID)).removeRecursively())
+    {
+        return makeUnexpected(QStringLiteral("Failed to delete the profile."));
+    }
+    this->profileUpdated.invoke(userID);
+    return {};
 }
 
 void ProfileController::adoptCurrentLayout(const QString &userID,
