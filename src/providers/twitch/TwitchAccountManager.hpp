@@ -65,6 +65,9 @@ public:
         currentUserAboutToChange;
 
     boost::signals2::signal<void()> currentUserChanged;
+    /// profiles: invoked after the current account was switched to another
+    /// one (after currentUserChanged). Used by the plugin API.
+    pajlada::Signals::NoArgSignal currentUserSwitched;
     pajlada::Signals::NoArgSignal userListUpdated;
     pajlada::Signals::NoArgSignal currentUserNameChanged;
 

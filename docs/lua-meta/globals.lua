@@ -91,6 +91,13 @@ function c2.TwitchAccount:__tostring() end
 ---Gets the currently logged in Twitch account. This account might be an anonymous one (see `is_anon`).
 ---@return c2.TwitchAccount account
 function c2.current_account() end
+
+---Registers a callback that runs after the current Twitch account changed
+---(including logging out to the anonymous account). With profiles, the tabs
+---of the new account are already open when this runs.
+---@param cb fun(account: c2.TwitchAccount)
+---@return c2.ConnectionHandle
+function c2.on_account_changed(cb) end
 -- End src/controllers/plugins/api/Accounts.hpp
 
 -- Begin src/controllers/plugins/api/ChannelRef.hpp
@@ -978,6 +985,47 @@ c2.MessageContext = {
 
 -- End src/controllers/plugins/api/Message.hpp
 
+-- Begin src/controllers/plugins/api/Profiles.hpp
+
+
+
+---@class c2.ProfileInfo
+---@field id string The Twitch user ID the profile belongs to
+---@field login string The login name of the account (may be empty for old profiles)
+---@field active boolean `true` for the active profile
+---@field has_account boolean `true` if the account is still logged in
+---@field has_data boolean `true` if something was saved for this profile already
+
+---Profiles: every Twitch account has its own windows, tabs and settings
+---(highlights, ignores, filters, nicknames, commands, ...).
+c2.profiles = {}
+
+---Returns `true` if profiles are enabled (they're off for embedded and
+---non-saving instances).
+---@return boolean
+function c2.profiles.enabled() end
+
+---Returns the active profile, or `nil` if no account has been used yet.
+---@return c2.ProfileInfo|nil
+function c2.profiles.current() end
+
+---Returns all profiles, sorted by login.
+---@return c2.ProfileInfo[]
+function c2.profiles.list() end
+
+---Registers a callback that runs after the active profile changed. At this
+---point the windows and tabs of the new profile are open.
+---@param cb fun(old_id: string, new_id: string)
+---@return c2.ConnectionHandle
+function c2.profiles.on_changed(cb) end
+
+---Registers a callback that runs after the data of a profile was changed
+---(copied, imported or deleted in the Profiles dialog).
+---@param cb fun(id: string)
+---@return c2.ConnectionHandle
+function c2.profiles.on_updated(cb) end
+-- End src/controllers/plugins/api/Profiles.hpp
+
 -- Begin src/controllers/plugins/api/WebSocket.hpp
 
 ---@class c2.WebSocket
@@ -1043,6 +1091,13 @@ c2.WindowType = {
 ---@field channel c2.Channel The channel open in this split (might be empty)
 c2.Split = {}
 
+---Opens a Twitch channel in this split.
+---@param channel_name string
+function c2.Split:set_channel(channel_name) end
+
+---Closes this split (the channel is left if no other split uses it).
+function c2.Split:close() end
+
 ---@class c2.SplitContainerNode A node in a split container
 ---@field type c2.SplitContainerNodeType The type of this node
 ---@field split c2.Split|nil The split contained in this code (if this is a split node)
@@ -1068,6 +1123,15 @@ c2.SplitContainer = {}
 ---@return c2.Split[] splits
 function c2.SplitContainer:splits() end
 
+---The title of the tab. Setting an empty string resets it to the automatic title.
+---@type string
+c2.SplitContainer.title = ...
+
+---Opens a Twitch channel in a new split at the end of this page.
+---@param channel_name string
+---@return c2.Split split
+function c2.SplitContainer:add_split(channel_name) end
+
 ---@class c2.SplitNotebook
 ---@field selected_page c2.SplitContainer|nil The currently selected page.
 ---@field page_count integer The number of pages/tabs.
@@ -1077,6 +1141,24 @@ c2.SplitNotebook = {}
 ---@param i integer The zero based index of the page.
 ---@return c2.SplitContainer|nil page The page contained at the specified index (zero based).
 function c2.SplitNotebook:page_at(i) end
+
+---Adds an empty page (tab).
+---@param select? boolean Select the new page (default: false)
+---@return c2.SplitContainer page
+function c2.SplitNotebook:add_page(select) end
+
+---Closes a page (tab) and all its splits. Channels that aren't open anywhere else are left.
+---@param page c2.SplitContainer
+function c2.SplitNotebook:remove_page(page) end
+
+---Selects a page (tab).
+---@param page c2.SplitContainer
+function c2.SplitNotebook:select_page(page) end
+
+---Returns the zero based index of a page, or -1 if it isn't in this notebook.
+---@param page c2.SplitContainer
+---@return integer
+function c2.SplitNotebook:index_of(page) end
 
 ---@class c2.Window
 ---@field notebook c2.SplitNotebook The notebook of this window.

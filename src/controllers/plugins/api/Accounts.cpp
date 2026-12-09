@@ -8,7 +8,10 @@
 
 #    include "Application.hpp"
 #    include "controllers/accounts/AccountController.hpp"
+#    include "controllers/plugins/Plugin.hpp"
+#    include "controllers/plugins/SignalCallback.hpp"
 #    include "controllers/plugins/SolTypes.hpp"
+#    include "providers/twitch/TwitchAccountManager.hpp"
 #    include "providers/twitch/TwitchAccount.hpp"
 #    include "util/WeakPtrHelpers.hpp"
 
@@ -95,6 +98,22 @@ void createAccounts(sol::table &c2)
 
     c2.set_function("current_account", [] {
         return WeakTwitchAccount(getApp()->getAccounts()->twitch.getCurrent());
+    });
+
+    // profiles: lets plugins react to account (and profile) switches
+    c2.set_function("on_account_changed", [](ThisPluginState state,
+                                             sol::main_protected_function cb) {
+        auto &twitch = getApp()->getAccounts()->twitch;
+        return state.plugin()->connections.managedConnect(
+            twitch.currentUserSwitched,
+            [cb = SignalCallback(state.plugin()->weakRef(), std::move(cb))] {
+                if (!cb.owner().strong())
+                {
+                    return;
+                }
+                cb(WeakTwitchAccount(
+                    getApp()->getAccounts()->twitch.getCurrent()));
+            });
     });
 }
 

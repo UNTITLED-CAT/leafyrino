@@ -15,6 +15,13 @@
 ---@field channel c2.Channel The channel open in this split (might be empty)
 c2.Split = {}
 
+---Opens a Twitch channel in this split.
+---@param channel_name string
+function c2.Split:set_channel(channel_name) end
+
+---Closes this split (the channel is left if no other split uses it).
+function c2.Split:close() end
+
 ---@class c2.SplitContainerNode A node in a split container
 ---@field type c2.SplitContainerNodeType The type of this node
 ---@field split c2.Split|nil The split contained in this code (if this is a split node)
@@ -40,6 +47,15 @@ c2.SplitContainer = {}
 ---@return c2.Split[] splits
 function c2.SplitContainer:splits() end
 
+---The title of the tab. Setting an empty string resets it to the automatic title.
+---@type string
+c2.SplitContainer.title = ...
+
+---Opens a Twitch channel in a new split at the end of this page.
+---@param channel_name string
+---@return c2.Split split
+function c2.SplitContainer:add_split(channel_name) end
+
 ---@class c2.SplitNotebook
 ---@field selected_page c2.SplitContainer|nil The currently selected page.
 ---@field page_count integer The number of pages/tabs.
@@ -49,6 +65,24 @@ c2.SplitNotebook = {}
 ---@param i integer The zero based index of the page.
 ---@return c2.SplitContainer|nil page The page contained at the specified index (zero based).
 function c2.SplitNotebook:page_at(i) end
+
+---Adds an empty page (tab).
+---@param select? boolean Select the new page (default: false)
+---@return c2.SplitContainer page
+function c2.SplitNotebook:add_page(select) end
+
+---Closes a page (tab) and all its splits. Channels that aren't open anywhere else are left.
+---@param page c2.SplitContainer
+function c2.SplitNotebook:remove_page(page) end
+
+---Selects a page (tab).
+---@param page c2.SplitContainer
+function c2.SplitNotebook:select_page(page) end
+
+---Returns the zero based index of a page, or -1 if it isn't in this notebook.
+---@param page c2.SplitContainer
+---@return integer
+function c2.SplitNotebook:index_of(page) end
 
 ---@class c2.Window
 ---@field notebook c2.SplitNotebook The notebook of this window.

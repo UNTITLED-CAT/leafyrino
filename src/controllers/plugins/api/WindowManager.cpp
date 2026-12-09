@@ -6,7 +6,10 @@
 
 #ifdef CHATTERINO_HAVE_PLUGINS
 
+#    include "Application.hpp"
 #    include "controllers/plugins/api/ChannelRef.hpp"
+#    include "providers/twitch/TwitchIrcServer.hpp"
+#    include "widgets/helper/NotebookTab.hpp"
 #    include "controllers/plugins/api/Message.hpp"
 #    include "controllers/plugins/Plugin.hpp"
 #    include "controllers/plugins/SignalCallback.hpp"
@@ -102,11 +105,24 @@ namespace chatterino::lua::api::windowmanager {
 
 void createUserTypes(sol::table &c2)
 {
-    c2.new_usertype<Split>("Split", sol::no_constructor,  //
-                           "channel",
-                           sol::readonly_property([](const Split &self) {
-                               return ChannelRef(self.getChannel());
-                           }));
+    c2.new_usertype<Split>(
+        "Split", sol::no_constructor,  //
+        "channel", sol::readonly_property([](const Split &self) {
+            return ChannelRef(self.getChannel());
+        }),
+        // profiles: tab/split control
+        "set_channel",
+        [](Split &self, const QString &channelName) {
+            auto name = channelName.trimmed();
+            if (name.isEmpty())
+            {
+                throw std::runtime_error("Channel name must not be empty");
+            }
+            self.setChannel(getApp()->getTwitch()->getOrAddChannel(name));
+        },
+        "close", [](Split &self) {
+            self.deleteFromContainer();
+        });
 
     c2.new_usertype<SplitContainerNodeWrap>(
         "SplitContainerNode", sol::no_constructor,     //
@@ -145,9 +161,43 @@ void createUserTypes(sol::table &c2)
         "base_node", sol::readonly_property([](SplitContainer &self) {
             return SplitContainerNodeWrap::fromPtr(self.getBaseNode());
         }),  //
-        "splits", [](SplitContainer &self, sol::this_state state) {
+        "splits",
+        [](SplitContainer &self, sol::this_state state) {
             return qPointerWrapped(self.getSplits(), state);
-        });
+        },
+        // profiles: tab/split control
+        "add_split",
+        [](SplitContainer &self, const QString &channelName) {
+            auto name = channelName.trimmed();
+            if (name.isEmpty())
+            {
+                throw std::runtime_error("Channel name must not be empty");
+            }
+            auto *split = self.appendNewSplit(false);
+            split->setChannel(getApp()->getTwitch()->getOrAddChannel(name));
+            return QPointer(split);
+        },
+        "title",
+        sol::property(
+            [](const SplitContainer &self) {
+                auto *tab = self.getTab();
+                return tab ? tab->getTitle() : QString{};
+            },
+            [](SplitContainer &self, const QString &title) {
+                auto *tab = self.getTab();
+                if (!tab)
+                {
+                    return;
+                }
+                if (title.isEmpty())
+                {
+                    tab->resetCustomTitle();
+                }
+                else
+                {
+                    tab->setCustomTitle(title);
+                }
+            }));
 
     // Wrapped in a QPointer
     c2.new_usertype<SplitNotebook>(
@@ -156,6 +206,31 @@ void createUserTypes(sol::table &c2)
             return QPointer(self.getSelectedPage());
         }),
         "page_count", sol::readonly_property(&SplitNotebook::getPageCount),
+        // profiles: tab control
+        "add_page",
+        [](SplitNotebook &self, std::optional<bool> select) {
+            return QPointer(self.addPage(select.value_or(false)));
+        },
+        "remove_page",
+        [](SplitNotebook &self, SplitContainer &page) {
+            if (self.indexOf(&page) < 0)
+            {
+                throw std::runtime_error("The page isn't in this notebook");
+            }
+            self.removePage(&page);
+        },
+        "select_page",
+        [](SplitNotebook &self, SplitContainer &page) {
+            if (self.indexOf(&page) < 0)
+            {
+                throw std::runtime_error("The page isn't in this notebook");
+            }
+            self.select(&page);
+        },
+        "index_of",
+        [](const SplitNotebook &self, SplitContainer &page) {
+            return self.indexOf(&page);
+        },
         "page_at", [](const SplitNotebook &self, int index) {
             if (index < 0 || index >= self.getPageCount())
             {

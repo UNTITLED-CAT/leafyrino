@@ -12,6 +12,7 @@
 #    include "controllers/commands/CommandContext.hpp"
 #    include "controllers/commands/CommandController.hpp"
 #    include "controllers/plugins/api/Accounts.hpp"
+#    include "controllers/plugins/api/Profiles.hpp"
 #    include "controllers/plugins/api/ChannelRef.hpp"
 #    include "controllers/plugins/api/ConnectionHandle.hpp"
 #    include "controllers/plugins/api/DateTime.hpp"
@@ -238,6 +239,7 @@ void PluginController::initSol(sol::state_view &lua, Plugin *plugin)
     lua::api::ConnectionHandle::createUserType(c2);
     lua::api::message::createUserType(c2);
     lua::api::createAccounts(c2);
+    lua::api::createProfiles(c2);
     lua::api::datetime::createUserTypes(c2);
     lua::api::menu::createUserType(c2);
     lua::api::images::createUserTypes(c2);

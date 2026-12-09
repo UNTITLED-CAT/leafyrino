@@ -38,6 +38,13 @@ function c2.TwitchAccount:__tostring() end
 ---Gets the currently logged in Twitch account. This account might be an anonymous one (see `is_anon`).
 ---@return c2.TwitchAccount account
 function c2.current_account() end
+
+---Registers a callback that runs after the current Twitch account changed
+---(including logging out to the anonymous account). With profiles, the tabs
+---of the new account are already open when this runs.
+---@param cb fun(account: c2.TwitchAccount)
+---@return c2.ConnectionHandle
+function c2.on_account_changed(cb) end
 */
 void createAccounts(sol::table &c2);
 
