@@ -5,6 +5,9 @@
 #pragma once
 
 #include "util/QMagicEnum.hpp"
+#include "util/RapidJsonSerializeQSize.hpp"    // IWYU pragma: keep
+#include "util/RapidJsonSerializeQString.hpp"  // IWYU pragma: keep
+#include "util/serialize/List.hpp"             // IWYU pragma: keep
 
 #include <pajlada/settings.hpp>
 #include <QSize>
