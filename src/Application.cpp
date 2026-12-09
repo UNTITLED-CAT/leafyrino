@@ -12,6 +12,7 @@
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "controllers/ignores/IgnoreController.hpp"
 #include "controllers/notifications/NotificationController.hpp"
+#include "controllers/profiles/ProfileController.hpp"
 #include "controllers/sound/ISoundController.hpp"
 #include "controllers/spellcheck/SpellChecker.hpp"
 #include "providers/bttv/BttvBadges.hpp"
@@ -249,6 +250,7 @@ Application::Application(Settings &_settings, const Paths &paths,
     , youTubeChatServer(new YouTubeChatServer)
     , potatCommands(new PotatCommands)
     , supibotCommands(new SupibotCommands)
+    , profiles(new ProfileController(paths))
 #ifdef CHATTERINO_HAVE_PLUGINS
     , plugins(new PluginController(paths))
 #endif
@@ -292,6 +294,10 @@ void Application::initialize(Settings &settings, const Paths &paths)
     this->accounts->load();
 
     this->windows->initialize();
+
+    // profiles: needs the accounts and the windows. Might replace the
+    // layout if the current account doesn't match the active profile.
+    this->profiles->initialize(this->args_);
 
     this->ffzBadges->load();
     this->bttvBadges->load();
@@ -856,6 +862,13 @@ SupibotCommands *Application::getSupibotCommands()
     return this->supibotCommands.get();
 }
 
+ProfileController *Application::getProfiles()
+{
+    assertInGuiThread();
+
+    return this->profiles.get();
+}
+
 void Application::aboutToQuit()
 {
     ABOUT_TO_QUIT.store(true);
@@ -872,6 +885,7 @@ void Application::aboutToQuit()
 
 void Application::stop()
 {
+    this->profiles.reset();
 #ifdef CHATTERINO_HAVE_PLUGINS
     this->plugins.reset();
 #endif

@@ -77,6 +77,11 @@ public:
     void reconnect() override;
     void close() override;
 
+    void prepareProfileSwitch(const QSet<QString> &keep,
+                              bool pauseJoins) override;
+    void unsuppress(const QString &name) override;
+    void resumeJoins() override;
+
 private:
     void onMessageReceived(Communi::IrcMessage *msg);
     void onConnected();
@@ -85,6 +90,12 @@ private:
     void markChannelsConnected();
 
     QObjectPtr<IrcConnection> connection = nullptr;
+
+    // profiles: channels that are still alive but must not be joined
+    // (they belong to a profile that is no longer active).
+    QSet<QString> suppressed_;
+    // profiles: no JOIN is sent until the connection is re-established.
+    bool joinsPaused_ = false;
 
     // Our rate limiting bucket for the Twitch join rate limits
     // https://dev.twitch.tv/docs/irc/guide#rate-limits
@@ -108,6 +119,13 @@ TwitchReadConnectionPoolSingle::TwitchReadConnectionPoolSingle(
     auto actuallyJoin = [&](const QString &name) {
         if (!this->channels.contains(name))
         {
+            return;
+        }
+        if (this->joinsPaused_ || this->suppressed_.contains(name))
+        {
+            qCDebug(chatterinoIrc)
+                << "Not joining" << name
+                << "(profile switch: paused or suppressed)";
             return;
         }
         qCDebug(chatterinoIrc) << "Joining" << name;
@@ -154,17 +172,69 @@ TwitchReadConnectionPoolSingle::TwitchReadConnectionPoolSingle(
 
 void TwitchReadConnectionPoolSingle::onChannelCreated(TwitchChannel &channel)
 {
+    // A new channel object was created, so it was requested explicitly.
+    this->suppressed_.remove(channel.getName());
     this->channels.emplace(channel.getName(), channel.weakFromThis());
-    if (this->connection->isConnected())
+    if (this->connection->isConnected() && !this->joinsPaused_)
     {
         this->joinBucket->send(channel.getName());
     }
     this->signalHolder.managedConnect(
         channel.destroyed, [this, name = channel.getName()] {
             this->channels.erase(name);
+            this->suppressed_.remove(name);
             qCDebug(chatterinoIrc) << "[read] parting" << name;
             this->connection->sendRaw("PART #" + name);
         });
+}
+
+void TwitchReadConnectionPoolSingle::prepareProfileSwitch(
+    const QSet<QString> &keep, bool pauseJoins)
+{
+    for (const auto &[name, weak] : this->channels)
+    {
+        if (keep.contains(name) || weak.expired() ||
+            this->suppressed_.contains(name))
+        {
+            continue;
+        }
+
+        this->suppressed_.insert(name);
+        qCDebug(chatterinoIrc) << "[read] profile switch: parting" << name;
+        if (this->connection->isConnected())
+        {
+            this->connection->sendRaw("PART #" + name);
+        }
+    }
+
+    if (pauseJoins)
+    {
+        qCDebug(chatterinoIrc) << "[read] profile switch: pausing joins";
+        this->joinsPaused_ = true;
+    }
+}
+
+void TwitchReadConnectionPoolSingle::unsuppress(const QString &name)
+{
+    if (!this->suppressed_.remove(name))
+    {
+        return;
+    }
+
+    qCDebug(chatterinoIrc) << "[read] profile switch: unsuppressed" << name;
+    if (this->connection->isConnected() && !this->joinsPaused_)
+    {
+        this->joinBucket->send(name);
+    }
+}
+
+void TwitchReadConnectionPoolSingle::resumeJoins()
+{
+    if (this->joinsPaused_)
+    {
+        qCDebug(chatterinoIrc) << "[read] profile switch: resuming joins";
+    }
+    this->joinsPaused_ = false;
 }
 
 void TwitchReadConnectionPoolSingle::reconnect()
@@ -203,10 +273,17 @@ void TwitchReadConnectionPoolSingle::onMessageReceived(Communi::IrcMessage *msg)
 
 void TwitchReadConnectionPoolSingle::onConnected()
 {
+    // A fresh connection (for the current account) - joins are allowed again.
+    this->joinsPaused_ = false;
+
     std::vector<ChannelPtr> activeChannels;
     activeChannels.reserve(this->channels.size());
     for (const auto &[name, weak] : this->channels)
     {
+        if (this->suppressed_.contains(name))
+        {
+            continue;
+        }
         if (auto channel = weak.lock())
         {
             activeChannels.push_back(channel);

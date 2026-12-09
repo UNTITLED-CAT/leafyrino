@@ -10,6 +10,7 @@
 
 #include <pajlada/settings/settinglistener.hpp>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QObject>
 #include <QPoint>
 #include <QSet>
@@ -43,6 +44,7 @@ using MessagePtr = std::shared_ptr<const Message>;
 class MessageLayout;
 class MessageLayoutElement;
 class WindowLayout;
+struct WindowDescriptor;
 class Theme;
 class Fonts;
 class TrayController;
@@ -125,6 +127,21 @@ public:
     void save();
     void closeAll();
 
+    /// Serializes all managed windows (the content of window-layout.json).
+    QJsonDocument serializeLayout();
+
+    /// profiles: replaces the current windows with @a layout.
+    ///
+    /// All windows except the main window are closed, all tabs of the main
+    /// window are removed. Then the tabs of the main window of @a layout are
+    /// added to the existing main window (its position stays the same) and
+    /// the other windows of @a layout are opened.
+    /// If @a layout has no main window, the main window gets an empty tab.
+    ///
+    /// Removed splits are deleted later (deleteLater), so channels that are
+    /// in both layouts are reused instead of being recreated.
+    void replaceLayoutForProfileSwitch(const WindowLayout &layout);
+
     int getGeneration() const;
     void incGeneration();
 
@@ -163,6 +180,13 @@ private:
     ExpectedStr<WindowLayout> loadWindowLayoutFromFile() const;
 
     void applyWindowLayout(const WindowLayout &layout);
+
+    /// Applies geometry, tabs and state of @a windowData to @a window.
+    /// If @a isExistingMainWindow is set, only the tabs are added (the window
+    /// is already shown and positioned).
+    void applyWindowDescriptor(Window &window,
+                               const WindowDescriptor &windowData,
+                               bool isExistingMainWindow);
 
     size_t takePopupID(std::optional<size_t> preferred);
     void closePopup(size_t id);

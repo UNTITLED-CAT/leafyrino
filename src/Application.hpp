@@ -87,6 +87,7 @@ class YouTubeChatServer;
 class PotatCommands;
 
 class SupibotCommands;
+class ProfileController;
 
 class IApplication
 {
@@ -162,6 +163,12 @@ public:
     virtual YouTubeChatServer *getYouTubeChatServer() = 0;
     virtual PotatCommands *getPotatCommands() = 0;
     virtual SupibotCommands *getSupibotCommands() = 0;
+
+    /// profiles: null in tests and if not created.
+    virtual ProfileController *getProfiles()
+    {
+        return nullptr;
+    }
 
     int monoFontId;
 };
@@ -254,6 +261,7 @@ private:
     std::unique_ptr<YouTubeChatServer> youTubeChatServer;
     std::unique_ptr<PotatCommands> potatCommands;
     std::unique_ptr<SupibotCommands> supibotCommands;
+    std::unique_ptr<ProfileController> profiles;
 #ifdef CHATTERINO_HAVE_PLUGINS
     std::unique_ptr<PluginController> plugins;
 #endif
@@ -331,6 +339,7 @@ public:
     YouTubeChatServer *getYouTubeChatServer() override;
     PotatCommands *getPotatCommands() override;
     SupibotCommands *getSupibotCommands() override;
+    ProfileController *getProfiles() override;
 
 private:
     void initNm(const Modes &modes, const Paths &paths);

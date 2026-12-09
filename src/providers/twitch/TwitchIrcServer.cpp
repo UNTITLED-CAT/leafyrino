@@ -11,6 +11,7 @@
 #include "common/Literals.hpp"
 #include "common/QLogging.hpp"
 #include "controllers/accounts/AccountController.hpp"
+#include "debug/AssertInGuiThread.hpp"
 #include "messages/Message.hpp"
 #include "messages/MessageBuilder.hpp"
 #include "providers/bttv/BttvEmotes.hpp"
@@ -1459,11 +1460,27 @@ void TwitchIrcServer::connect()
 
     this->disconnect();
 
+    // profiles: the old connection is closed, joins for the current account
+    // are allowed again.
+    this->readConnection_->resumeJoins();
+
     TwitchIrcServer::initializeConnection(this->writeConnection_.get(),
                                           ConnectionType::Write);
     this->readConnection_->reconnect();
 
     this->refreshModeratedChannels();
+}
+
+void TwitchIrcServer::prepareProfileSwitch(const QSet<QString> &keepChannels)
+{
+    assertInGuiThread();
+
+    // Only an authenticated read connection shows the account in chats. The
+    // anonymous modes keep their connection across account changes, so
+    // pausing joins there would never be undone.
+    const bool pauseJoins = getSettings()->twitchReadConnectionMode ==
+                            TwitchReadConnectionMode::Authenticated;
+    this->readConnection_->prepareProfileSwitch(keepChannels, pauseJoins);
 }
 
 void TwitchIrcServer::disconnect()
@@ -1496,17 +1513,27 @@ ChannelPtr TwitchIrcServer::getOrAddChannel(const QString &dirtyChannelName)
         return custom;
     }
 
+    ChannelPtr existing;
     {
         std::lock_guard<std::mutex> lock(this->channelMutex);
 
         auto it = this->channels.find(channelName);
         if (it != this->channels.end())
         {
-            if (auto chan = it.value().lock())
-            {
-                return chan;
-            }
+            existing = it.value().lock();
         }
+    }
+
+    if (existing)
+    {
+        // profiles: the channel might have been parted during a profile
+        // switch while something still held it. It's requested again, so
+        // join it again.
+        if (isGuiThread())
+        {
+            this->readConnection_->unsuppress(channelName);
+        }
+        return existing;
     }
 
     std::lock_guard<std::mutex> lock(this->channelMutex);

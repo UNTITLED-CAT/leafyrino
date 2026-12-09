@@ -871,6 +871,46 @@ void WindowManager::save()
         return;
     }
 
+    QJsonDocument document = this->serializeLayout();
+
+    // save file
+    std::error_code ec;
+    pajlada::Settings::Backup::saveWithBackup(
+        qStringToStdPath(this->windowLayoutFilePath),
+        {.enabled = true, .numSlots = 9},
+        [&](const auto &path, auto &ec) {
+            QSaveFile file(stdPathToQString(path));
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            {
+                ec = std::make_error_code(std::errc::io_error);
+                DebugCount::increase(DebugObject::WindowLayoutSaveError);
+                return;
+            }
+
+            file.write(document.toJson(QJsonDocument::Indented));
+            if (!file.commit() || file.error() != QFile::NoError)
+            {
+                ec = std::make_error_code(std::errc::io_error);
+                DebugCount::increase(DebugObject::WindowLayoutSaveError);
+                return;
+            }
+            DebugCount::increase(DebugObject::WindowLayoutSave);
+        },
+        ec);
+
+    if (ec)
+    {
+        // TODO(Qt 6.5): drop fromStdString
+        qCWarning(chatterinoWindowmanager)
+            << "Failed to save windowlayout"
+            << QString::fromStdString(ec.message());
+    }
+}
+
+QJsonDocument WindowManager::serializeLayout()
+{
+    assertInGuiThread();
+
     QJsonDocument document;
 
     // "serialize"
@@ -947,38 +987,7 @@ void WindowManager::save()
     obj.insert("windows", windowArr);
     document.setObject(obj);
 
-    // save file
-    std::error_code ec;
-    pajlada::Settings::Backup::saveWithBackup(
-        qStringToStdPath(this->windowLayoutFilePath),
-        {.enabled = true, .numSlots = 9},
-        [&](const auto &path, auto &ec) {
-            QSaveFile file(stdPathToQString(path));
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            {
-                ec = std::make_error_code(std::errc::io_error);
-                DebugCount::increase(DebugObject::WindowLayoutSaveError);
-                return;
-            }
-
-            file.write(document.toJson(QJsonDocument::Indented));
-            if (!file.commit() || file.error() != QFile::NoError)
-            {
-                ec = std::make_error_code(std::errc::io_error);
-                DebugCount::increase(DebugObject::WindowLayoutSaveError);
-                return;
-            }
-            DebugCount::increase(DebugObject::WindowLayoutSave);
-        },
-        ec);
-
-    if (ec)
-    {
-        // TODO(Qt 6.5): drop fromStdString
-        qCWarning(chatterinoWindowmanager)
-            << "Failed to save windowlayout"
-            << QString::fromStdString(ec.message());
-    }
+    return document;
 }
 
 void WindowManager::sendAlert()
@@ -1199,110 +1208,195 @@ void WindowManager::applyWindowLayout(const WindowLayout &layout)
             this->mainWindow_ = &window;
         }
 
-        // get geometry
-        {
-            // out of bounds windows
-            auto screens = QApplication::screens();
-            bool outOfBounds =
-                !qEnvironmentVariableIsSet("I3SOCK") &&
-                std::none_of(screens.begin(), screens.end(),
-                             [&](QScreen *screen) {
-                                 return screen->availableGeometry().intersects(
-                                     windowData.geometry_);
-                             });
-
-            // ask if move into bounds
-            auto &&should = shouldMoveOutOfBoundsWindow();
-            if (outOfBounds && !should)
-            {
-                should =
-                    QMessageBox(QMessageBox::Icon::Warning,
-                                "Windows out of bounds",
-                                "Some windows were detected out of bounds. "
-                                "Should they be moved into bounds?",
-                                QMessageBox::Yes | QMessageBox::No)
-                        .exec() == QMessageBox::Yes;
-            }
-
-            if ((!outOfBounds || !should.value()) &&
-                windowData.geometry_.x() != -1 &&
-                windowData.geometry_.y() != -1 &&
-                windowData.geometry_.width() != -1 &&
-                windowData.geometry_.height() != -1)
-            {
-                // Have to offset x by one because qt moves the window 1px too
-                // far to the left:w
-
-                window.setInitialBounds(
-                    {
-                        windowData.geometry_.x(),
-                        windowData.geometry_.y(),
-                        windowData.geometry_.width(),
-                        windowData.geometry_.height(),
-                    },
-                    widgets::BoundsChecking::Off);
-            }
-        }
-
-        // open tabs
-        for (const auto &tab : windowData.tabs_)
-        {
-            SplitContainer *page = window.getNotebook().addPage(false);
-
-            // set custom title
-            if (!tab.customTitle_.isEmpty())
-            {
-                page->getTab()->setCustomTitle(tab.customTitle_);
-            }
-
-            // set custom tab color
-            if (!tab.customTabColor_.isEmpty())
-            {
-                QColor color(tab.customTabColor_);
-                if (color.isValid())
-                {
-                    page->getTab()->setCustomTabColor(color);
-                }
-            }
-
-            // selected
-            if (tab.selected_)
-            {
-                window.getNotebook().select(page);
-            }
-
-            // highlighting on new messages
-            page->getTab()->setHighlightsEnabled(tab.highlightsEnabled_);
-
-            page->getTab()->setAlwaysShow(tab.alwaysShow_);
-
-            if (tab.rootNode_)
-            {
-                page->applyFromDescriptor(*tab.rootNode_);
-            }
-        }
-        window.show();
-
-        // Set window state
-        switch (windowData.state_)
-        {
-            case WindowDescriptor::State::Minimized: {
-                window.setWindowState(Qt::WindowMinimized);
-            }
-            break;
-
-            case WindowDescriptor::State::Maximized: {
-                window.setWindowState(Qt::WindowMaximized);
-            }
-            break;
-
-            case WindowDescriptor::State::None:
-                break;
-        }
+        this->applyWindowDescriptor(window, windowData, false);
     }
 
     // We might've opened a few popups, so make sure the next ID is unused.
     this->refreshNextPopupID();
+}
+
+void WindowManager::applyWindowDescriptor(Window &window,
+                                          const WindowDescriptor &windowData,
+                                          bool isExistingMainWindow)
+{
+    // get geometry
+    if (!isExistingMainWindow)
+    {
+        // out of bounds windows
+        auto screens = QApplication::screens();
+        bool outOfBounds =
+            !qEnvironmentVariableIsSet("I3SOCK") &&
+            std::none_of(screens.begin(), screens.end(), [&](QScreen *screen) {
+                return screen->availableGeometry().intersects(
+                    windowData.geometry_);
+            });
+
+        // ask if move into bounds
+        auto &&should = shouldMoveOutOfBoundsWindow();
+        if (outOfBounds && !should)
+        {
+            should = QMessageBox(QMessageBox::Icon::Warning,
+                                 "Windows out of bounds",
+                                 "Some windows were detected out of bounds. "
+                                 "Should they be moved into bounds?",
+                                 QMessageBox::Yes | QMessageBox::No)
+                         .exec() == QMessageBox::Yes;
+        }
+
+        if ((!outOfBounds || !should.value()) &&
+            windowData.geometry_.x() != -1 && windowData.geometry_.y() != -1 &&
+            windowData.geometry_.width() != -1 &&
+            windowData.geometry_.height() != -1)
+        {
+            // Have to offset x by one because qt moves the window 1px too
+            // far to the left:w
+
+            window.setInitialBounds(
+                {
+                    windowData.geometry_.x(),
+                    windowData.geometry_.y(),
+                    windowData.geometry_.width(),
+                    windowData.geometry_.height(),
+                },
+                widgets::BoundsChecking::Off);
+        }
+    }
+
+    // open tabs
+    for (const auto &tab : windowData.tabs_)
+    {
+        SplitContainer *page = window.getNotebook().addPage(false);
+
+        // set custom title
+        if (!tab.customTitle_.isEmpty())
+        {
+            page->getTab()->setCustomTitle(tab.customTitle_);
+        }
+
+        // set custom tab color
+        if (!tab.customTabColor_.isEmpty())
+        {
+            QColor color(tab.customTabColor_);
+            if (color.isValid())
+            {
+                page->getTab()->setCustomTabColor(color);
+            }
+        }
+
+        // selected
+        if (tab.selected_)
+        {
+            window.getNotebook().select(page);
+        }
+
+        // highlighting on new messages
+        page->getTab()->setHighlightsEnabled(tab.highlightsEnabled_);
+
+        page->getTab()->setAlwaysShow(tab.alwaysShow_);
+
+        if (tab.rootNode_)
+        {
+            page->applyFromDescriptor(*tab.rootNode_);
+        }
+    }
+
+    if (isExistingMainWindow)
+    {
+        return;
+    }
+
+    window.show();
+
+    // Set window state
+    switch (windowData.state_)
+    {
+        case WindowDescriptor::State::Minimized: {
+            window.setWindowState(Qt::WindowMinimized);
+        }
+        break;
+
+        case WindowDescriptor::State::Maximized: {
+            window.setWindowState(Qt::WindowMaximized);
+        }
+        break;
+
+        case WindowDescriptor::State::None:
+            break;
+    }
+}
+
+void WindowManager::replaceLayoutForProfileSwitch(const WindowLayout &layout)
+{
+    assertInGuiThread();
+
+    if (this->appArgs.dontLoadMainWindow || this->mainWindow_ == nullptr)
+    {
+        qCWarning(chatterinoWindowmanager)
+            << "Not replacing the window layout (no main window)";
+        return;
+    }
+
+    qCDebug(chatterinoWindowmanager) << "Replacing window layout";
+
+    // 1. Close every window except the main window. Closing a non-main window
+    //    deletes it later (WA_DeleteOnClose). We stop managing it right away,
+    //    so it's neither saved nor used anymore.
+    std::vector<Window *> toClose;
+    for (auto *window : this->windows_)
+    {
+        if (window != this->mainWindow_)
+        {
+            toClose.push_back(window);
+        }
+    }
+    for (auto *window : toClose)
+    {
+        std::erase(this->windows_, window);
+        std::erase(this->trayHiddenWindows_, window);
+        if (this->selectedWindow_ == window)
+        {
+            this->selectedWindow_ = nullptr;
+        }
+        window->close();
+    }
+
+    // 2. Remove all tabs of the main window (pages are deleted later).
+    auto &notebook = this->mainWindow_->getNotebook();
+    while (notebook.getPageCount() > 0)
+    {
+        notebook.removePage(notebook.getPageAt(notebook.getPageCount() - 1));
+    }
+
+    // 3. Apply the new layout.
+    this->emotePopupBounds_ = layout.emotePopupBounds_;
+
+    bool appliedMainWindow = false;
+    for (const auto &windowData : layout.windows_)
+    {
+        if (windowData.type_ == WindowType::Main)
+        {
+            if (appliedMainWindow)
+            {
+                continue;
+            }
+            appliedMainWindow = true;
+            this->applyWindowDescriptor(*this->mainWindow_, windowData, true);
+            continue;
+        }
+
+        Window &window = this->createWindow(windowData.type_, {
+                                                                  .show = false,
+                                                              });
+        this->applyWindowDescriptor(window, windowData, false);
+    }
+
+    if (notebook.getPageCount() == 0)
+    {
+        notebook.addPage(true);
+    }
+
+    this->refreshNextPopupID();
+    this->queueSave();
 }
 
 size_t WindowManager::takePopupID(std::optional<size_t> preferred)

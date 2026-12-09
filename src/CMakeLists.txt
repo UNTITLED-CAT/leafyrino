@@ -380,6 +380,11 @@ set(SOURCE_FILES
         controllers/plugins/SolTypes.cpp
         controllers/plugins/SolTypes.hpp
 
+        controllers/profiles/ProfileController.cpp
+        controllers/profiles/ProfileController.hpp
+        controllers/profiles/ProfileLayout.cpp
+        controllers/profiles/ProfileLayout.hpp
+
         controllers/sound/ISoundController.hpp
         controllers/sound/MiniaudioBackend.cpp
         controllers/sound/MiniaudioBackend.hpp

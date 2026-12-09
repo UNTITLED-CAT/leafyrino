@@ -89,6 +89,17 @@ public:
 
     virtual bool isModeratorIn(const QString &broadcasterLogin) const = 0;
 
+    /// profiles: called right before the active profile (and with it the
+    /// account) changes. Every joined Twitch channel that isn't in
+    /// @a keepChannels (lowercase names) is parted and won't be joined again
+    /// until it's requested via getOrAddChannel. With an authenticated read
+    /// connection, JOINs are paused until the next connect(), so the old
+    /// account never joins channels of the new profile.
+    virtual void prepareProfileSwitch(const QSet<QString> &keepChannels)
+    {
+        (void)keepChannels;
+    }
+
     // Update this interface with TwitchIrcServer methods as needed
 };
 
@@ -163,6 +174,8 @@ public:
     void reconnectAnonymousChannels() override;
 
     bool isModeratorIn(const QString &broadcasterLogin) const override;
+
+    void prepareProfileSwitch(const QSet<QString> &keepChannels) override;
 
 private:
     Atomic<QString> lastUserThatWhisperedMe;

@@ -52,6 +52,14 @@ public:
     pajlada::Settings::Setting<QString> currentUsername{"/accounts/current",
                                                         ""};
 
+    /// profiles: invoked synchronously before currentUserAboutToChange, while
+    /// the old account is still the current one. The new account is the
+    /// anonymous account if no user was found. The old account is null on
+    /// the very first (startup) invocation.
+    pajlada::Signals::Signal<std::shared_ptr<TwitchAccount>,
+                             std::shared_ptr<TwitchAccount>>
+        currentUserWillChange;
+
     pajlada::Signals::Signal<std::shared_ptr<TwitchAccount>,
                              std::shared_ptr<TwitchAccount>>
         currentUserAboutToChange;
